@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>dss专属餐厅 - 云端版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- 引入 Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+        import { getFirestore, collection, doc, addDoc, onSnapshot, deleteDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+
+        // 核心配置 (环境自动注入)
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'dss-exclusive-cloud';
+
+        // 数据库路径 (遵守 RULE 1)
+        const menuColl = collection(db, 'artifacts', appId, 'public', 'data', 'menu');
+        const orderColl = collection(db, 'artifacts', appId, 'public', 'data', 'orders');
+
+        const { createApp, ref, onMounted } = Vue;
+
+        createApp({
+            setup() {
+                const isLoggedIn = ref(false);
+                const view = ref('menu');
+                const currentUser = ref({ id: '', role: '' });
+                const loginForm = ref({ id: '', pwd: '' });
+                
+                const menuItems = ref([]);
+                const orders = ref([]);
+                const cart = ref([]);
+                const newItem = ref({ name: '', price: '' });
+
+                // 1. 初始化认证 & 实时监听 (遵守 RULE 3)
+                onMounted(async () => {
+                    await signInAnonymously(auth);
+                    
+                    // 实时监听菜单 (电脑加菜，手机同步的关键)
+                    onSnapshot(menuColl, (snapshot) => {
+                        menuItems.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    });
+
+                    // 实时监听订单
+                    onSnapshot(orderColl, (snapshot) => {
+                        const o = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                        orders.value = o.sort((a, b) => b.timestamp - a.timestamp);
+                    });
+                });
+
+                // 登录
+                const handleLogin = () => {
+                    const { id, pwd } = loginForm.value;
+                    if (id === 'LUYICHENG' && pwd === 'Luyicheng6423') {
+                        currentUser.value = { id, role: 'admin' };
+                        isLoggedIn.value = true;
+                    } else if (id === 'dss' && pwd === '020330') {
+                        currentUser.value = { id, role: 'user' };
+                        isLoggedIn.value = true;
+                    } else {
+                        alert('验证失败 🐨');
+                    }
+                };
+
+                // 用户端：下单
+                const checkout = async () => {
+                    if (cart.value.length === 0) return;
+                    const orderData = {
+                        userId: currentUser.value.id,
+                        items: JSON.parse(JSON.stringify(cart.value)),
+                        total: cart.value.reduce((s, i) => s + i.price * i.quantity, 0),
+                        timestamp: Date.now()
+                    };
+                    await addDoc(orderColl, orderData);
+                    alert('订单已同步到云端！');
+                    cart.value = [];
+                };
+
+                // 管理端：加菜 (实时推送给所有用户)
+                const addFood = async () => {
+                    if (!newItem.value.name || !newItem.value.price) return;
+                    await addDoc(menuColl, {
+                        name: newItem.value.name,
+                        price: Number(newItem.value.price),
+                        timestamp: Date.now()
+                    });
+                    newItem.value = { name: '', price: '' };
+                };
+
+                const deleteFood = async (id) => {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'menu', id));
+                };
+
+                const finishOrder = async (id) => {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'orders', id));
+                };
+
+                return {
+                    isLoggedIn, view, currentUser, loginForm, menuItems, orders, cart, newItem,
+                    handleLogin, checkout, addFood, deleteFood, finishOrder
+                };
+            }
+        }).mount('#app');
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap');
+        body { font-family: 'ZCOOL KuaiLe', sans-serif; background: #FDF5E6; color: #8D6E63; }
+        .ios-card { background: white; border-radius: 24px; box-shadow: 0 8px 20px rgba(141,110,99,0.05); }
+        .tab-active { background: #8D6E63; color: white; }
+    </style>
+</head>
+<body class="h-screen overflow-hidden">
+    <div id="app" class="h-full flex flex-col">
+        <!-- 登录 -->
+        <div v-if="!isLoggedIn" class="fixed inset-0 z-50 bg-[#FDF5E6] flex items-center justify-center p-8">
+            <div class="bg-white w-full max-w-sm p-10 rounded-[40px] shadow-2xl text-center">
+                <div class="text-6xl mb-4">🐨</div>
+                <h1 class="text-3xl font-black mb-8 text-[#8D6E63]">dss专属餐厅</h1>
+                <input v-model="loginForm.id" class="w-full bg-gray-50 p-4 rounded-2xl mb-3 text-center outline-none" placeholder="账号">
+                <input v-model="loginForm.pwd" type="password" class="w-full bg-gray-50 p-4 rounded-2xl mb-8 text-center outline-none" placeholder="密码">
+                <button @click="handleLogin" class="w-full bg-[#8D6E63] text-white p-4 rounded-2xl font-bold shadow-lg">登录</button>
+            </div>
+        </div>
+
+        <!-- 头部 -->
+        <header v-if="isLoggedIn" class="p-6 pt-12 flex justify-between items-end bg-white/70 backdrop-blur-md sticky top-0 z-40">
+            <div>
+                <h2 class="text-2xl font-black">dss专属餐厅</h2>
+                <p class="text-[10px] opacity-40 uppercase font-bold tracking-widest">Cloud Sync Active</p>
+            </div>
+            <div class="flex gap-1">
+                <button @click="view = 'menu'" :class="['px-3 py-2 rounded-xl text-xs font-bold transition-all', view === 'menu' ? 'tab-active' : 'bg-white']">菜单</button>
+                <button v-if="currentUser.role === 'admin'" @click="view = 'orders'" :class="['px-3 py-2 rounded-xl text-xs font-bold transition-all', view === 'orders' ? 'tab-active' : 'bg-white']">
+                    订单 <span v-if="orders.length" class="bg-red-500 text-white px-1.5 rounded-full text-[8px]">{{orders.length}}</span>
+                </button>
+                <button v-if="currentUser.role === 'admin'" @click="view = 'admin'" :class="['px-3 py-2 rounded-xl text-xs font-bold transition-all', view === 'admin' ? 'tab-active' : 'bg-white']">管理</button>
+            </div>
+        </header>
+
+        <!-- 主体 -->
+        <main v-if="isLoggedIn" class="flex-1 overflow-y-auto p-5 pb-40">
+            <!-- 菜单 -->
+            <div v-if="view === 'menu'" class="space-y-4">
+                <div v-for="item in menuItems" :key="item.id" class="ios-card p-4 flex justify-between items-center">
+                    <div>
+                        <h3 class="font-bold text-lg">{{item.name}}</h3>
+                        <p class="text-[#FFAB91] font-black text-xl">¥{{item.price}}</p>
+                    </div>
+                    <button @click="cart.push({...item, quantity: 1})" class="bg-[#8D6E63] text-white px-6 py-2 rounded-full text-xs font-bold">点餐</button>
+                </div>
+            </div>
+
+            <!-- 管理 -->
+            <div v-if="view === 'admin'" class="space-y-6">
+                <div class="ios-card p-6">
+                    <h3 class="font-bold mb-4">✨ 云端加菜</h3>
+                    <input v-model="newItem.name" class="w-full bg-gray-50 p-3 rounded-xl mb-2 text-sm" placeholder="菜品名">
+                    <input v-model.number="newItem.price" type="number" class="w-full bg-gray-50 p-3 rounded-xl mb-4 text-sm" placeholder="价格">
+                    <button @click="addFood" class="w-full bg-[#FFAB91] text-white py-3 rounded-xl font-bold">立即同步到所有设备</button>
+                </div>
+                <div class="ios-card p-6">
+                    <h3 class="font-bold mb-4">现有清单</h3>
+                    <div v-for="item in menuItems" class="flex justify-between py-2 border-b border-gray-50">
+                        <span class="text-xs">{{item.name}}</span>
+                        <button @click="deleteFood(item.id)" class="text-red-400 text-xs font-bold">下架</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 订单监控 -->
+            <div v-if="view === 'orders'" class="space-y-4">
+                <div v-for="order in orders" class="ios-card p-5 border-l-8 border-[#FFAB91]">
+                    <div class="flex justify-between text-[10px] mb-3">
+                        <span class="font-bold">来自: {{order.userId}}</span>
+                        <span class="opacity-30">{{new Date(order.timestamp).toLocaleTimeString()}}</span>
+                    </div>
+                    <div v-for="it in order.items" class="text-xs py-1 flex justify-between">
+                        <span>{{it.name}} x{{it.quantity}}</span>
+                        <span class="font-bold">¥{{it.price * it.quantity}}</span>
+                    </div>
+                    <div class="mt-4 pt-3 border-t flex justify-between items-center">
+                        <span class="font-black text-lg">¥{{order.total}}</span>
+                        <button @click="finishOrder(order.id)" class="bg-green-500 text-white px-5 py-2 rounded-xl text-xs font-bold">完成</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- 购物车结算 -->
+        <div v-if="view === 'menu' && cart.length > 0" class="fixed bottom-10 left-1/2 -translate-x-1/2 w-[90%] max-w-sm bg-[#5D4037] p-5 rounded-[35px] flex justify-between items-center text-white shadow-2xl z-50">
+            <span class="text-xl font-black">¥{{ cart.reduce((s,i) => s + i.price * i.quantity, 0) }}</span>
+            <button @click="checkout" class="bg-[#FFAB91] px-8 py-3 rounded-2xl font-black text-xs">同步下单</button>
+        </div>
+    </div>
+</body>
+</html>
